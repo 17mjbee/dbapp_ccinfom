@@ -17,9 +17,9 @@ namespace dbapp
         }
 
         private record LineInfo(string LineCode, string LineName);
-        private record Station(string StnCode, string StnName, string LineCode, string LineName);
+        private record Station(string StnCode, string StnName, string LineCode, string LineName, string Address, string Contact);
         private record Asset(string AssetNo, string StnCode, string StnName, string Type,
-                             string Location, string Condition, DateTime RegDate);
+                             string Location, string Condition, string Maker, string Model, DateTime RegDate);
 
         public static void Run(string connectionString)
         {
@@ -124,14 +124,16 @@ namespace dbapp
                 Console.WriteLine("  Station code '" + code + "' already exists.");
             }
             string name = InputHelper.Text("Station name: ", 100, true)!;
+            string address = InputHelper.Text("Station address: ", 200, true)!;
+            string contact = InputHelper.Text("Station contact info: ", 100, true)!;
 
             if (!InputHelper.Confirm($"Save station {code} ({name}) on {line.LineCode}? (y/n): ")) return;
 
             Begin();
             try
             {
-                Exec("INSERT INTO stations (stn_code, stn_name, linecode) VALUES (@p0, @p1, @p2)",
-                        code, name, line.LineCode);
+                Exec("INSERT INTO stations (stn_code, stn_name, linecode, address, contact) VALUES (@p0, @p1, @p2, @p3, @p4)",
+                        code, name, line.LineCode, address, contact);
                 Commit();
                 Console.WriteLine("Saved station " + code + ".");
             }
@@ -155,6 +157,8 @@ namespace dbapp
                 {
                     "Station name : " + edit.StnName,
                     "Line         : " + edit.LineCode + " (" + edit.LineName + ")",
+                    "Address      : " + edit.Address,
+                    "Contact info : " + edit.Contact,
                     "SAVE"
                 }, "Discard");
 
@@ -184,8 +188,8 @@ namespace dbapp
                                 Console.WriteLine("This station was modified by another user. Nothing saved.");
                                 return;
                             }
-                            Exec("UPDATE stations SET stn_name = @p0, linecode = @p1 WHERE stn_code = @p2",
-                                    edit.StnName, edit.LineCode, edit.StnCode);
+                            Exec("UPDATE stations SET stn_name = @p0, linecode = @p1, address = @p2, contact = @p3 WHERE stn_code = @p4",
+                                    edit.StnName, edit.LineCode, edit.Address, edit.Contact, edit.StnCode);
                             Commit();
                             Console.WriteLine("Saved.");
                         }
@@ -262,6 +266,8 @@ namespace dbapp
 
             string type = InputHelper.EnumChoice("Equipment category:", types, false)!;
             string location = InputHelper.Text("Location within station: ", 120, true)!;
+            string maker = InputHelper.Text("Equipment maker: ", 80, true)!;
+            string model = InputHelper.Text("Equipment model: ", 80, true)!;
             string condition = InputHelper.EnumChoice("Initial condition:", states, false)!;
 
             DateTime regDate;
@@ -278,9 +284,9 @@ namespace dbapp
             Begin();
             try
             {
-                Exec("INSERT INTO assets (asset_no, stn_code, assetype, location, assetst, regdate) "
-                        + "VALUES (@p0, @p1, @p2, @p3, @p4, @p5)",
-                        assetNo, stn.StnCode, type, location, condition, regDate.Date);
+                Exec("INSERT INTO assets (asset_no, stn_code, assetype, location, assetst, regdate, maker, model) "
+                        + "VALUES (@p0, @p1, @p2, @p3, @p4, @p5, @p6, @p7)",
+                        assetNo, stn.StnCode, type, location, condition, regDate.Date, maker, model);
                 Commit();
                 Console.WriteLine("Registered " + assetNo + ".");
             }
@@ -301,7 +307,7 @@ namespace dbapp
             string? type = InputHelper.EnumChoice("Category:", types, true);
             string? state = InputHelper.EnumChoice("Condition:", states, true);
 
-            string sql = "SELECT a.asset_no, a.stn_code, s.stn_name, a.assetype, a.location, a.assetst, a.regdate "
+            string sql = "SELECT a.asset_no, a.stn_code, s.stn_name, a.assetype, a.location, a.assetst, a.regdate, a.maker, a.model "
                     + "FROM assets a JOIN stations s ON s.stn_code = a.stn_code WHERE 1=1";
             var p = new List<object?>();
             void Add(string cond, object val)
@@ -342,6 +348,8 @@ namespace dbapp
             Console.WriteLine($"Station    : {a.StnCode} - {a.StnName}");
             Console.WriteLine($"Category   : {a.Type}");
             Console.WriteLine($"Location   : {a.Location}");
+            Console.WriteLine($"Maker      : {a.Maker}");
+            Console.WriteLine($"Model      : {a.Model}");
             Console.WriteLine($"Condition  : {a.Condition}");
             Console.WriteLine($"Registered : {a.RegDate:yyyy-MM-dd}");
             Console.WriteLine($"Faults     : {totalFaults} total ({openFaults} unresolved)");
@@ -364,6 +372,8 @@ namespace dbapp
                     "Station    : " + edit.StnCode + " (" + edit.StnName + ")",
                     "Category   : " + edit.Type,
                     "Location   : " + edit.Location,
+                    "Maker      : " + edit.Maker,
+                    "Model      : " + edit.Model,
                     "Condition  : " + edit.Condition,
                     "SAVE"
                 }, "Discard");
@@ -402,7 +412,7 @@ namespace dbapp
             try
             {
                 Asset? current = LoadAssets(
-                    "SELECT a.asset_no, a.stn_code, s.stn_name, a.assetype, a.location, a.assetst, a.regdate "
+                    "SELECT a.asset_no, a.stn_code, s.stn_name, a.assetype, a.location, a.assetst, a.regdate, a.maker, a.model "
                     + "FROM assets a JOIN stations s ON s.stn_code = a.stn_code WHERE a.asset_no = @p0 FOR UPDATE",
                     snap.AssetNo).FirstOrDefault();
 
@@ -428,8 +438,8 @@ namespace dbapp
                     }
                 }
 
-                Exec("UPDATE assets SET stn_code = @p0, assetype = @p1, location = @p2, assetst = @p3 WHERE asset_no = @p4",
-                        edit.StnCode, edit.Type, edit.Location, edit.Condition, edit.AssetNo);
+                Exec("UPDATE assets SET stn_code = @p0, assetype = @p1, location = @p2, assetst = @p3, maker = @p4, model = @p5 WHERE asset_no = @p6",
+                        edit.StnCode, edit.Type, edit.Location, edit.Condition, edit.Maker, edit.Model, edit.AssetNo);
                 Commit();
                 Console.WriteLine("Saved.");
             }
@@ -530,7 +540,7 @@ namespace dbapp
                 if (typed.Length == 0) continue;
 
                 List<Asset> list = LoadAssets(
-                    "SELECT a.asset_no, a.stn_code, s.stn_name, a.assetype, a.location, a.assetst, a.regdate "
+                    "SELECT a.asset_no, a.stn_code, s.stn_name, a.assetype, a.location, a.assetst, a.regdate, a.maker, a.model "
                     + "FROM assets a JOIN stations s ON s.stn_code = a.stn_code "
                     + "WHERE a.asset_no LIKE @p0 ORDER BY a.asset_no LIMIT 51", "%" + typed + "%");
 
@@ -582,11 +592,11 @@ namespace dbapp
         private List<Station> LoadStations(string tail, params object?[] values)
         {
             var list = new List<Station>();
-            using var cmd = Cmd("SELECT s.stn_code, s.stn_name, s.linecode, l.linename "
+            using var cmd = Cmd("SELECT s.stn_code, s.stn_name, s.linecode, l.linename, s.address, s.contact "
                     + "FROM stations s JOIN `lines` l ON l.linecode = s.linecode WHERE " + tail, values);
             using var r = cmd.ExecuteReader();
             while (r.Read())
-                list.Add(new Station(r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3)));
+                list.Add(new Station(r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5)));
             return list;
         }
 
@@ -599,7 +609,7 @@ namespace dbapp
             {
                 list.Add(new Asset(
                     r.GetString(0), r.GetString(1), r.GetString(2),
-                    r.GetString(3), r.GetString(4), r.GetString(5), r.GetDateTime(6)));
+                    r.GetString(3), r.GetString(4), r.GetString(5), r.GetString(7), r.GetString(8), r.GetDateTime(6)));
             }
             return list;
         }
