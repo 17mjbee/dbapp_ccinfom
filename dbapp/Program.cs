@@ -53,6 +53,8 @@ namespace dbapp
                 {
                     case 0:
                     case 1:
+                        FaultModule.Run(connectionString);
+                        break;
                     case 2:
                     case 3:
                         ShowPlaceholder(MainMenuOptions[selection]);
@@ -87,6 +89,10 @@ namespace dbapp
                     if (selection == 2)
                     {
                         RunTechnicianEffortReport(connectionString);
+                    }
+                    else if (selection == 1)
+                    {
+                        FaultReport.Run(connectionString);
                     }
                     else
                     {
