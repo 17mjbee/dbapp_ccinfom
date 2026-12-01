@@ -1,4 +1,4 @@
-﻿using MySql.Data.MySqlClient;
+using MySql.Data.MySqlClient;
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -87,6 +87,10 @@ namespace dbapp
                     if (selection == 2)
                     {
                         RunTechnicianEffortReport(connectionString);
+                    }
+                    else if (selection == 3)
+                    {
+                        RunVerificationVisitsReport(connectionString);
                     }
                     else
                     {
@@ -389,6 +393,212 @@ namespace dbapp
             }
         }
 
+        private static void RunVerificationVisitsReport(string connectionString)
+        {
+            using var connection = new MySqlConnection(connectionString);
+            connection.Open();
+
+            Console.WriteLine();
+            Console.WriteLine("Verification Visits by Station and Verdict");
+
+            DateTime? startDate = ReadDate("Start verification date (yyyy-MM-dd): ");
+            if (startDate is null)
+            {
+                return;
+            }
+
+            DateTime? endDate;
+            do
+            {
+                endDate = ReadDate("End verification date (yyyy-MM-dd): ");
+                if (endDate is null)
+                {
+                    return;
+                }
+
+                if (endDate.Value < startDate.Value)
+                {
+                    Console.WriteLine("End date must be on or after the start date.");
+                }
+            }
+            while (endDate.Value < startDate.Value);
+
+            List<(string Label, string Value)> stations = LoadStationChoices(connection);
+
+            string? stationCode = ReadOptionalChoice("Station", stations, out bool cancelled);
+            if (cancelled)
+            {
+                return;
+            }
+
+            string? verdict = ReadOptionalChoice(
+                "Verdict",
+                new List<(string Label, string Value)>
+                {
+                    ("Accepted", "Accepted"),
+                    ("FurtherWork", "FurtherWork"),
+                    ("NotVerified", "NotVerified")
+                },
+                out cancelled);
+            if (cancelled)
+            {
+                return;
+            }
+
+            string? workType = ReadOptionalChoice(
+                "Work type",
+                new List<(string Label, string Value)>
+                {
+                    ("Corrective", "Corrective"),
+                    ("Preventive", "Preventive")
+                },
+                out cancelled);
+            if (cancelled)
+            {
+                return;
+            }
+
+            string? equipmentCategory = ReadOptionalChoice(
+                "Equipment category",
+                new List<(string Label, string Value)>
+                {
+                    ("Elevator", "Elevator"),
+                    ("Escalator", "Escalator"),
+                    ("Pump", "Pump"),
+                    ("Lighting", "Lighting"),
+                    ("HVAC", "HVAC")
+                },
+                out cancelled);
+            if (cancelled)
+            {
+                return;
+            }
+
+            int? minimumVisits = ReadMinimumVisitCount(out cancelled);
+            if (cancelled)
+            {
+                return;
+            }
+
+            DisplayVerificationVisitsReport(
+                connection,
+                startDate.Value,
+                endDate.Value,
+                stationCode,
+                verdict,
+                workType,
+                equipmentCategory,
+                minimumVisits);
+        }
+
+        private static int? ReadMinimumVisitCount(out bool cancelled)
+        {
+            cancelled = false;
+
+            while (true)
+            {
+                Console.Write("Minimum visit count (blank for no minimum): ");
+                string? input = Console.ReadLine();
+                if (input is null)
+                {
+                    cancelled = true;
+                    return null;
+                }
+
+                if (string.IsNullOrWhiteSpace(input))
+                {
+                    return null;
+                }
+
+                if (int.TryParse(input.Trim(), out int minimum) && minimum >= 0)
+                {
+                    return minimum;
+                }
+
+                Console.WriteLine("Enter a nonnegative whole number, or leave it blank.");
+            }
+        }
+
+        private static void DisplayVerificationVisitsReport(
+            MySqlConnection connection,
+            DateTime startDate,
+            DateTime endDate,
+            string? stationCode,
+            string? verdict,
+            string? workType,
+            string? equipmentCategory,
+            int? minimumVisits)
+        {
+            // verdate is DATETIME: inclusive start, exclusive next-day end, no cast on the column.
+            var conditions = new List<string>
+            {
+                "v.verdate >= @StartDate",
+                "v.verdate < @EndExclusive"
+            };
+            using var command = new MySqlCommand { Connection = connection };
+
+            command.Parameters.Add("@StartDate", MySqlDbType.DateTime).Value = startDate.Date;
+            command.Parameters.Add("@EndExclusive", MySqlDbType.DateTime).Value = endDate.Date.AddDays(1);
+            AddOptionalFilter(command, conditions, stationCode, "s.stn_code = @StationCode", "@StationCode");
+            AddOptionalFilter(command, conditions, verdict, "v.verdict = @Verdict", "@Verdict");
+            AddOptionalFilter(command, conditions, workType, "wo.wotype = @WorkType", "@WorkType");
+            AddOptionalFilter(command, conditions, equipmentCategory, "a.assetype = @EquipmentCategory", "@EquipmentCategory");
+
+            var query = new StringBuilder(
+                "SELECT s.stn_code, s.stn_name, v.verdict, " +
+                "COUNT(*) AS visit_count, " +
+                "COUNT(DISTINCT v.wo_no) AS distinct_orders, " +
+                "MIN(v.verdate) AS earliest_visit, " +
+                "MAX(v.verdate) AS latest_visit " +
+                "FROM verifications v " +
+                "JOIN workorders wo ON wo.wo_no = v.wo_no " +
+                "JOIN assets a ON a.asset_no = wo.asset_no " +
+                "JOIN stations s ON s.stn_code = a.stn_code " +
+                $"WHERE {string.Join(" AND ", conditions)} " +
+                "GROUP BY s.stn_code, s.stn_name, v.verdict ");
+
+            if (minimumVisits.HasValue)
+            {
+                query.Append("HAVING COUNT(*) >= @MinimumVisits ");
+                command.Parameters.Add("@MinimumVisits", MySqlDbType.Int32).Value = minimumVisits.Value;
+            }
+
+            query.Append("ORDER BY visit_count DESC, s.stn_code ASC, v.verdict ASC;");
+            command.CommandText = query.ToString();
+
+            Console.WriteLine();
+            Console.WriteLine("Report 4: Verification Visits by Station and Verdict");
+            Console.WriteLine("Owner: Member 4");
+            Console.WriteLine($"Date range: {startDate:yyyy-MM-dd} to {endDate:yyyy-MM-dd} (inclusive)");
+            Console.WriteLine("Date basis: verification visit timestamp");
+            Console.WriteLine(
+                $"Filters: Station = {stationCode ?? "All"}; Verdict = {verdict ?? "All"}; " +
+                $"Work type = {workType ?? "All"}; Equipment category = {equipmentCategory ?? "All"}");
+            Console.WriteLine(
+                $"Minimum visit count: {(minimumVisits.HasValue ? minimumVisits.Value.ToString(CultureInfo.InvariantCulture) : "None")}");
+            Console.WriteLine("Note: an order may appear under several verdicts; distinct-order counts are per group and are not summed.");
+            Console.WriteLine();
+
+            using var reader = command.ExecuteReader();
+            Console.WriteLine(
+                "Station Code | Station Name | Verdict | Visit Count | Distinct Orders | Earliest Visit | Latest Visit");
+
+            if (!reader.HasRows)
+            {
+                Console.WriteLine(
+                    "No verification visits were recorded in this period that match these filters and minimum (based on visit timestamp).");
+                return;
+            }
+
+            while (reader.Read())
+            {
+                Console.WriteLine(
+                    $"{reader.GetString(0)} | {reader.GetString(1)} | {reader.GetString(2)} | " +
+                    $"{reader.GetInt64(3)} | {reader.GetInt64(4)} | " +
+                    $"{reader.GetDateTime(5).ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)} | " +
+                    $"{reader.GetDateTime(6).ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)}");
+            }
+        }
         private static void AddOptionalFilter(
             MySqlCommand command,
             List<string> conditions,
