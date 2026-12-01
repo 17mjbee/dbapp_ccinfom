@@ -11,7 +11,7 @@ namespace dbapp
     /// </summary>
     public static class FaultReport
     {
-        private const string MemberOwner = "Member 2 - Al Awwad, Ghazie";
+        private const string MemberOwner = "Member 2";
 
         /// <summary>Entry point for the Reports menu.</summary>
         public static void Run(string connectionString)

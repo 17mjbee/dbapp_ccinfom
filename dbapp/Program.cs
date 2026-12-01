@@ -52,6 +52,8 @@ namespace dbapp
                 switch (selection)
                 {
                     case 0:
+                        StationAssetModule.Run(connectionString);
+                        break;
                     case 1:
                         FaultModule.Run(connectionString);
                         break;
@@ -93,6 +95,10 @@ namespace dbapp
                     else if (selection == 1)
                     {
                         FaultReport.Run(connectionString);
+                    }
+                    else if (selection == 0)
+                    {
+                        StationFaultReport.Run(connectionString);
                     }
                     else
                     {
